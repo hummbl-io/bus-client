@@ -63,6 +63,14 @@ class TestAppendRead(unittest.TestCase):
         )
         self.assertEqual(read_rows(self.path)[0][4], 'say "hello"\nnext')
 
+    def test_append_preserves_existing_bytes_and_writer_format(self):
+        previous = b"2026-01-01T00:00:00Z\ta\tb\tSTATUS\tfirst\r\n"
+        self.path.write_bytes(previous)
+        append_row(self.path, "a", "b", "STATUS", 'say "hi"\r\n\tC:\\notes',
+                   timestamp="2026-01-01T00:00:01Z")
+        expected = b'2026-01-01T00:00:01Z\ta\tb\tSTATUS\t"say ""hi""\\r\\n\\tC:\\\\notes"\n'
+        self.assertEqual(self.path.read_bytes(), previous + expected)
+
     def test_plain_tsv_and_long_messages(self):
         self.path.write_bytes(b'ts\ta\tb\tSTATUS\t"plain"\n')
         message = 'start "' + "x" * 150_000 + '"'
