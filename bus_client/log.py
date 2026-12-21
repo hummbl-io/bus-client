@@ -12,7 +12,7 @@ from __future__ import annotations
 import csv
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+import re
 
 Row = tuple[str, str, str, str, str]
 
@@ -26,11 +26,25 @@ def _escape(s: str) -> str:
 
 
 def _unescape(s: str) -> str:
-    return s.replace("\\t", "\t").replace("\\n", "\n").replace("\\r", "\r").replace("\\\\", "\\")
+    # Consume each escape once so a literal backslash followed by n stays literal.
+    escapes = {"\\": "\\", "t": "\t", "n": "\n", "r": "\r"}
+    return re.sub(r"\\([\\tnr])", lambda match: escapes[match[1]], s)
+
+
+def _unquote(field: str) -> str:
+    # With separators excluded, csv.writer only quotes fields containing a
+    # double quote. Keep plain TSV text and arbitrarily long messages intact.
+    if field.startswith('"') and field.endswith('"') and '""' in field[1:-1]:
+        return field[1:-1].replace('""', '"')
+    return field
 
 
 def append_row(path: str | Path, sender: str, recipient: str, type_: str, message: str, timestamp: str | None = None) -> str:
     ts = timestamp or now()
+    for name, value in (("timestamp", ts), ("sender", sender), ("recipient", recipient), ("type_", type_)):
+        if any(delimiter in value for delimiter in "\t\r\n"):
+            raise ValueError(f"{name} must not contain tabs or line breaks")
+
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
@@ -46,10 +60,11 @@ def read_rows(path: str | Path) -> list[Row]:
                 line = line.rstrip("\n")
                 if not line:
                     continue
-                parts = line.split("\t")
+                parts = line.split("\t", 4)
                 if len(parts) < 5:
                     continue
-                rows.append((parts[0], parts[1], parts[2], parts[3], _unescape("\t".join(parts[4:]))))
+                ts, sender, recipient, type_, message = map(_unquote, parts)
+                rows.append((ts, sender, recipient, type_, _unescape(message)))
     except OSError:
         return []
     return rows
